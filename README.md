@@ -365,7 +365,7 @@ MIT License
 ---
 
 <p align="center">
-  <b>Unlimited Blender Engine</b>
+  <b> blender.py </b>
   <br>
   <i>Turning natural-language ideas into evolving 3D environments.</i>
 </p>

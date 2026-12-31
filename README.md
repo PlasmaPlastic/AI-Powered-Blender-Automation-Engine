@@ -358,12 +358,6 @@ Potential improvements include:
 
 ---
 
-## License
-
-MIT License
-
----
-
 <p align="center">
   <b> blender.py </b>
   <br>

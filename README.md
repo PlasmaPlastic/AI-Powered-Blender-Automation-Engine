@@ -357,9 +357,3 @@ Potential improvements include:
 - Support for multiple scene templates.
 
 ---
-
-<p align="center">
-  <b> blender.py </b>
-  <br>
-  <i>Turning natural-language ideas into evolving 3D environments.</i>
-</p>

@@ -89,7 +89,7 @@ def check_stop():
 
 
 # ============================================================
-# VIEWPORT CODE (렌더 대신 뷰포트만 맞춤)
+# VIEWPORT CODE 
 # ============================================================
 VIEWPORT_FRAME_CODE = r'''
 import bpy, math
@@ -127,7 +127,7 @@ bpy.context.view_layer.update()
 
 
 # ============================================================
-# MASTER PROMPT (첫 빌드용)
+# MASTER PROMPT  
 # ============================================================
 MASTER_PROMPT = r"""
 You are the primary autonomous Blender 4.5 diorama designer.

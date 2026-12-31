@@ -173,7 +173,7 @@ Replace `C:\YourFolder` with an existing directory or a location where the engin
 ### 3. Launch
 
 ```powershell
-python "Unlimited-Blender-Engine.py"
+python " blender.py"
 ```
 
 ---

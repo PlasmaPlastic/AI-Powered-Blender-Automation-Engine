@@ -1,217 +1,371 @@
-# MAGI — Unlimited Blender Engine
+# Unlimited Blender Engine
 
-**An autonomous loop that turns a text brief into a live Blender diorama, then keeps adding detail until you tell it to stop.**
+**An AI-powered Blender automation engine that transforms natural-language instructions into live 3D scenes, continuously adding details through an iterative generation and self-repair loop.**
 
-[Python](https://img.shields.io/badge/Python-3.10-blue)
-[Blender](https://img.shields.io/badge/Blender-4.5-orange)
-[Playwright](https://img.shields.io/badge/Playwright-Chromium-green)
-[Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.10-blue?logo=python" alt="Python 3.10">
+  <img src="https://img.shields.io/badge/Blender-4.5-orange?logo=blender" alt="Blender 4.5">
+  <img src="https://img.shields.io/badge/Playwright-Chromium-green?logo=playwright" alt="Playwright">
+  <img src="https://img.shields.io/badge/Platform-Windows-lightgrey?logo=windows" alt="Windows">
+</p>
 
-MAGI drives the Gemini web UI with Playwright, extracts the Blender Python it writes, validates that code, and executes it inside a running Blender instance over a local socket bridge. The result appears directly in the Blender viewport — there is **no rendering and no screenshot capture** anywhere in the pipeline. After the first build, MAGI reads back a snapshot of the scene, asks for one small group of new details, and repeats. If the generated code fails validation or crashes in Blender, the error is sent back to Gemini for repair and the loop continues.
+---
 
-The built-in scene brief is a cute miniature Korean corner store (행복슈퍼) on an infinite pastel-pink void: clay/resin collectible style, isometric framing, procedural geometry only, no external assets.
+## Overview
 
-<!-- TODO: Add a viewport screenshot or GIF here, e.g. ![MAGI diorama](docs/demo.png) -->
+Unlimited Blender Engine is an AI-driven 3D scene generation system that connects Gemini with Blender through browser automation and a local socket bridge.
 
-## Highlights
+Using Playwright, the engine interacts with the Gemini web interface, extracts generated Blender Python scripts, validates them, and executes them inside a running Blender instance.
 
-- **Live viewport construction** — objects appear in Blender as they are created, via injected `rt_link` / `rt_redraw` / `rt_boolean` helpers. No render step, no image feedback.
-- **Self-repair loop** — static validation failures and Blender runtime tracebacks are packaged into a repair prompt and sent back automatically.
-- **Incremental detailing** — after the initial build, each iteration adds only 2–5 new details (milk crates, string lights, an outdoor AC unit, guttering, …) instead of rebuilding the scene.
-- **Scene awareness** — every improvement prompt includes a snapshot of existing object names, types, and locations, so Gemini can avoid duplicating what is already there.
-- **Resume support** — if Blender already contains the store, MAGI detects it, infers the next iteration number from existing `IMP_<n>_` object names, and offers to continue where it left off.
-- **Sign-in prompt handling** — a background watcher dismisses Gemini/Google "Not now" style prompts (English and Korean labels) so they do not block the loop.
-- **Full audit trail** — every accepted script, repair attempt, error, and log line is saved to disk.
-- **Single file** — the entire engine, including the Blender-side bridge script it generates at runtime, lives in one Python file.
+Unlike conventional AI 3D workflows, the system constructs objects directly in the Blender viewport. **It does not rely on rendering or screenshot-based feedback.**
 
-## How it works
+After the initial scene is generated, the engine analyzes the existing scene, requests additional details, and progressively expands the environment. If generated code fails validation or encounters a runtime error, the error is sent back to Gemini for automatic repair.
+
+### Demonstration
+
+<!-- Add a Blender viewport screenshot or demonstration GIF here -->
+
+<p align="center">
+  <i>Live procedural scene construction inside Blender.</i>
+</p>
+
+---
+
+## Key Features
+
+- **Live Viewport Construction** — Creates objects directly inside Blender, making each construction step visible in real time.
+- **Automatic Code Repair** — Detects static validation errors and Blender runtime exceptions, then requests corrected code from Gemini.
+- **Incremental Scene Generation** — Adds small groups of new details instead of rebuilding the entire environment.
+- **Scene Awareness** — Reads existing object names, types, and locations to reduce unnecessary duplication.
+- **Resume Support** — Detects an existing scene and continues the incremental generation process.
+- **Browser Automation** — Uses Playwright to interact with Gemini through a persistent Chromium browser session.
+- **Execution Logging** — Records accepted scripts, repair attempts, errors, and execution logs.
+- **Single-File Architecture** — The main engine and its runtime-generated Blender bridge are managed through one Python file.
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart TD
-    A[Master prompt:<br/>full store brief] --> B[Gemini web UI<br/>via Playwright]
-    B --> C[Extract code from<br/>new &lt;pre&gt; blocks]
-    C --> D{Static validation<br/>AST + forbidden patterns}
-    D -- fail --> E[Repair prompt<br/>with error]
-    E --> B
-    D -- pass --> F[Socket bridge<br/>127.0.0.1:47821]
-    F --> G[Blender main thread<br/>exec with rt_* helpers]
-    G -- runtime error --> E
-    G -- success --> H[Scene snapshot<br/>names / types / locations]
-    H --> I[Improvement prompt:<br/>one small detail group]
-    I --> B
+    A["Scene Description"] --> B["Gemini Web Interface"]
+    B --> C["Playwright Automation"]
+    C --> D["Extract Generated Python"]
+    D --> E{"Static Validation"}
+
+    E -->|Invalid| F["Generate Repair Request"]
+    F --> B
+
+    E -->|Valid| G["Local Socket Bridge"]
+    G --> H["Blender Main Thread"]
+    H --> I{"Execution Result"}
+
+    I -->|Error| F
+    I -->|Success| J["Scene Snapshot"]
+
+    J --> K["Analyze Existing Objects"]
+    K --> L["Generate Additional Details"]
+    L --> B
 ```
 
-1. **First build.** A detailed master prompt specifies the whole diorama: coordinate system (store front faces `-Y`, right side faces `+X`), exact dimensions, hex colors, materials, lighting, and camera. Gemini must return exactly one self-contained Blender Python script.
-2. **Extraction.** MAGI watches the Gemini page for new `<pre>` code blocks created after the prompt was sent, and accepts a candidate only once it stops changing across repeated checks, so partially streamed code is never executed.
-3. **Validation.** The candidate must contain `import bpy`, parse as valid Python, and avoid forbidden patterns (rendering, quitting Blender, `sys.exit`, `to_track_vec`, …). Incremental code is additionally forbidden from clearing the scene.
-4. **Execution.** Valid code is sent to Blender through the bridge and executed on Blender's main thread with the realtime helpers injected, so construction is visible step by step in the viewport.
-5. **Improvement.** MAGI requests a scene snapshot, then asks for one small, not-yet-present detail group under strict rules: under 90 lines, `IMP_<iteration>_` name prefix, duplicate checks before creating objects, no scene clearing, no rendering.
-6. **Repair.** Any validation or runtime failure becomes a repair prompt containing the error and the failed code. The loop retries until it succeeds or you stop it.
+### Generation Pipeline
 
-## The scene it builds
+**1. Initial Generation**
 
-**First build** — the complete diorama, specified down to coordinates and colors in the master prompt:
+A master prompt defines the complete scene, including dimensions, coordinate systems, colors, materials, lighting, and camera configuration.
 
-- One-story Korean corner store (2.2 × 1.9 × 1.5 m) with display window, glass door, side window, and wall lamp
-- Turquoise gable roof with corrugation bump, ridge cap, rust patches, and rooftop succulents
-- Green-and-white striped scalloped awning and a 3D "행복슈퍼" sign (uses the Windows Malgun Gothic font when available)
-- A leafy tree, a cherry-blossom tree with scattered petals, and a utility pole with bevelled-curve wires
-- Bench with a chibi clay character, plant pots, moss patches, cardboard box, newspaper, and a glossy puddle
-- Pastel pink floor and world background (`#FFAEBE`) with no horizon line, three area lights, and a 70 mm camera for framing reference
+**2. Code Extraction**
 
-**Later iterations** — one detail group at a time, chosen from a task list in the improvement prompt (milk crates with bottles, A-frame menu board, hanging flower baskets, string lights, poster frames, stepping stones, delivery cart, price-tag cards, and more), skipping anything already present in the snapshot.
+Playwright monitors Gemini's web interface and extracts newly generated Python code blocks. A candidate is accepted only after its content stops changing across repeated checks.
+
+**3. Static Validation**
+
+The extracted code is parsed using Python's AST module and checked against predefined restrictions before execution.
+
+**4. Live Execution**
+
+Validated scripts are transmitted through a local socket bridge and executed on Blender's main thread.
+
+**5. Incremental Improvement**
+
+The engine retrieves a scene snapshot and asks Gemini to generate additional details that are not already present.
+
+**6. Automatic Repair**
+
+If validation or execution fails, the engine sends the error and relevant code context back to Gemini for correction.
+
+---
+
+## Example Scene
+
+The current built-in scene prompt generates a miniature Korean convenience store called **행복슈퍼**.
+
+The environment uses a collectible clay/resin aesthetic with an isometric composition and procedural geometry.
+
+### Initial Environment
+
+- One-story Korean convenience store.
+- Display windows, glass entrance, and exterior lighting.
+- Turquoise gable roof with corrugation details.
+- Green-and-white striped awning.
+- Three-dimensional Korean store signage.
+- Leafy tree and cherry-blossom tree.
+- Utility pole with curved electrical wires.
+- Bench, miniature character, plants, and environmental props.
+- Pastel-pink floor and background.
+- Area lighting and a 70 mm camera.
+
+### Incremental Details
+
+Subsequent iterations can introduce additional elements, including:
+
+- Milk crates and bottles.
+- Outdoor menu boards.
+- Hanging flower baskets.
+- Decorative string lights.
+- Poster frames.
+- Stepping stones.
+- Delivery carts.
+- Price-tag cards.
+
+Each iteration is designed to add a limited group of details while preserving the existing scene.
+
+---
 
 ## Requirements
 
-| Requirement | Notes |
-| --- | --- |
-| Windows | Paths and the optional Korean font are Windows-specific as shipped |
-| Python 3.10 | The version used during development |
-| Blender 4.5 | The prompts target the Blender 4.5 API and Principled BSDF socket names |
-| Playwright + Chromium | Drives the Gemini web UI |
-| Gemini web access | Uses `gemini.google.com` in a visible browser window, **not** the Gemini API |
+| Component | Requirement |
+|---|---|
+| Operating System | Windows |
+| Python | 3.10 |
+| Blender | 4.5 |
+| Browser Automation | Playwright |
+| Browser | Chromium |
+| AI Backend | Gemini Web Interface |
 
-## Setup
+**Important:** This project uses Gemini through its web interface, not the official Gemini API.
 
-Install Playwright and its Chromium build:
+---
+
+## Installation
+
+### 1. Install Dependencies
 
 ```powershell
 pip install playwright
 playwright install chromium
 ```
 
-Then open `MAGI-Blender-Engine-FINAL-V2.py` and adjust the paths at the top of the file to match your machine. **You must set `PROJECT_DIR` yourself before running** — fill in your own folder after `C:\`:
+### 2. Configure Paths
+
+Open the main Python file and configure the paths according to your system.
+
+You must set `PROJECT_DIR` yourself before running.
 
 ```python
 BLENDER_EXE = r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe"
-PROJECT_DIR = Path(r"C:\<your-folder>")   # <-- set this yourself
+
+PROJECT_DIR = Path(r"C:\YourFolder")
 ```
 
-For example, `Path(r"C:\BlenderProjects")`. The working folder (`Magi_Blender_Auto`) will be created inside whatever folder you put there, so do not leave the `<your-folder>` placeholder in place.
+Replace `C:\YourFolder` with an existing directory or a location where the engine can create its working directory.
+
+### 3. Launch
+
+```powershell
+python "Unlimited-Blender-Engine.py"
+```
+
+---
 
 ## Usage
 
-```powershell
-python "MAGI-Blender-Engine-FINAL-V2.py"
-```
+After launching the engine:
 
-What happens next:
-
-1. If a MAGI bridge is already reachable, the open Blender instance is reused. Otherwise Blender is launched with the generated bridge script.
-2. A Chromium window opens on Gemini with a persistent profile, so login state survives between runs. If you are not logged in, log in manually — MAGI waits up to 300 seconds for the message composer to appear.
-3. **Select "General" in Gemini yourself**, then return to the terminal and press **ENTER**. MAGI deliberately does not click this for you.
-4. If an existing store scene is detected in Blender, choose: **ENTER** to keep adding detail to it, or **R + ENTER** to delete it and rebuild from scratch.
-5. Watch the diorama build in the Blender viewport. Iterations continue indefinitely.
+1. If an existing Blender bridge is available, the engine attempts to reuse it. Otherwise, Blender is launched with the generated bridge script.
+2. A Chromium window opens with the Gemini web interface.
+3. Sign in manually if necessary.
+4. Select **General** in Gemini.
+5. Return to the terminal and press `ENTER`.
+6. The engine begins generating the scene inside Blender.
 
 ### Controls
 
-| Input | When | Effect |
-| --- | --- | --- |
-| **ENTER** | After selecting General in Gemini | Starts the engine |
-| **ENTER** | Existing scene detected | Continues adding detail to the existing scene |
-| **R + ENTER** | Existing scene detected | Rebuilds the store from scratch |
-| **E + ENTER** | Any time after startup | Requests a stop; Blender stays open with the scene intact |
+| Input | Action |
+|---|---|
+| `ENTER` | Start the generation process |
+| `ENTER` | Continue an existing scene |
+| `R + ENTER` | Rebuild the scene from scratch |
+| `E + ENTER` | Request a controlled stop |
 
-Stopping is cooperative: the stop flag is checked between stages, so a Gemini response or Blender execution already in progress may finish first. MAGI never saves a `.blend` file — save manually in Blender if you want to keep the scene.
+The engine does not automatically save `.blend` files. Save your scene manually inside Blender when needed.
 
-## Generated files
+---
 
-Everything MAGI creates at runtime goes under `PROJECT_DIR`:
+## Project Structure
+
+All runtime-generated files are stored under the configured `PROJECT_DIR`.
 
 ```text
-Magi_Blender_Auto/
+Blender_Auto/
+│
 ├── bridge/
-│   └── blender_bridge.py      # Blender-side socket bridge, regenerated each run
+│   └── blender_bridge.py
+│
 ├── scripts/
-│   ├── iteration_000001.py    # accepted code for each iteration
+│   ├── iteration_000001.py
 │   └── iteration_000002_repair_000001.py
+│
 ├── errors/
-│   └── iteration_000002_repair_000001.txt   # error + failed code
+│   └── iteration_000002_repair_000001.txt
+│
 ├── logs/
 │   └── engine.log
-└── gemini_profile/            # persistent Chromium profile (login session)
+│
+└── gemini_profile/
 ```
 
-> **Do not commit `gemini_profile/`** — it contains your browser session. A minimal `.gitignore`:
->
-> ```gitignore
-> Magi_Blender_Auto/
-> __pycache__/
-> ```
+**Security note:** Never commit `gemini_profile/` to version control. It contains persistent browser session information.
+
+Recommended `.gitignore`:
+
+```gitignore
+Blender_Auto/
+__pycache__/
+*.pyc
+.env
+```
+
+---
 
 ## Configuration
 
-Constants at the top of the file:
+The main configuration constants are located near the beginning of the Python file.
 
-| Constant | Default | Meaning |
-| --- | --- | --- |
-| `BLENDER_EXE` | `C:\Program Files\Blender Foundation\Blender 4.5\blender.exe` | Blender executable |
-| `PROJECT_DIR` | — (set it yourself) | Root folder for all generated files; you must fill in your own path after `C:\` |
-| `HOST` / `PORT` | `127.0.0.1` / `47821` | Blender bridge address |
-| `GEMINI_TIMEOUT` | `300` | Seconds to wait for Gemini to return code |
-| `BLENDER_START_TIMEOUT` | `60` | Seconds to wait for the bridge after launching Blender |
-| `REPAIR_DELAY` | `1.0` | Pause before retrying a failed Gemini request |
+| Constant | Default | Description |
+|---|---|---|
+| `BLENDER_EXE` | Blender 4.5 executable path | Blender installation location |
+| `PROJECT_DIR` | User-defined | Root directory for generated files |
+| `HOST` | `127.0.0.1` | Local socket bridge host |
+| `PORT` | `47821` | Socket bridge port |
+| `GEMINI_TIMEOUT` | `300` | Maximum wait time for Gemini responses |
+| `BLENDER_START_TIMEOUT` | `60` | Maximum wait time for Blender bridge startup |
+| `REPAIR_DELAY` | `1.0` | Delay between repair attempts |
 
-To build a different scene, edit `MASTER_PROMPT` (the first-build brief) and the task list in `build_improvement_prompt`. Keep the coordinate-system and no-render rules if you want the improvement and repair prompts to stay consistent with the new brief.
+To customize the generated environment, modify `MASTER_PROMPT` and the task list inside `build_improvement_prompt`.
 
-## Architecture notes
+---
 
-### Blender bridge
+## Technical Architecture
 
-Blender's Python API is not thread-safe, so the bridge splits work across two threads. A socket server thread accepts connections and queues requests; a `bpy.app.timers` callback drains the queue on Blender's main thread every 0.05 s and executes the code there. Messages are length-prefixed JSON (4-byte big-endian header) with two commands:
+### 1. Blender Socket Bridge
 
-- `PING` — returns Blender version and a scene snapshot (object count, all names, and the last 60 objects with type and location)
-- `EXECUTE` — runs the supplied code with the realtime helpers prepended, returning success or the full traceback, plus a fresh snapshot
+Blender's Python API is not thread-safe. Therefore, the bridge separates network communication from Blender execution.
 
-### Realtime helpers
+- A socket server thread receives incoming requests.
+- Requests are placed in a queue.
+- A `bpy.app.timers` callback processes the queue on Blender's main thread.
+- Responses are returned through a length-prefixed JSON protocol.
 
-Injected before every execution, so generated code can use them without defining them:
+The bridge supports two primary commands:
 
-| Helper | Purpose |
-| --- | --- |
-| `rt_link(obj, collection_name=None)` | Links a manually created object into the scene, redraws the viewport, and pauses briefly so the object visibly appears |
-| `rt_redraw()` | Forces a viewport redraw (`redraw_timer`, with `tag_redraw` fallback) |
-| `rt_boolean(target, cutter, 'DIFFERENCE')` | Applies an exact-solver boolean with a visible pause, then removes the cutter |
+| Command | Description |
+|---|---|
+| `PING` | Returns Blender version and a scene snapshot |
+| `EXECUTE` | Executes supplied Python code and returns execution status, traceback, and scene information |
 
-### Validation and repair
+### 2. Realtime Helpers
 
-Validation is a static check, not a sandbox: `import bpy` must be present, the code must parse with `ast`, and patterns such as `bpy.ops.render.render`, `write_still`, `bpy.ops.wm.quit_blender`, `sys.exit(`, `os._exit(`, and `to_track_vec(` are rejected. Incremental iterations also may not combine `select_all` with `bpy.ops.object.delete`. Failures — static or runtime — are turned into repair prompts that include the error, the failed code (truncated), the iteration context, and Blender 4.5 API reminders. There is no maximum repair count; the loop runs until it succeeds or you press **E**.
+The engine injects helper functions before executing generated scripts.
 
-### Resume detection
+| Helper | Function |
+|---|---|
+| `rt_link()` | Links objects into the scene and triggers a viewport update |
+| `rt_redraw()` | Forces a viewport redraw |
+| `rt_boolean()` | Performs a Boolean operation and removes the cutter object |
 
-On startup MAGI runs a small check inside Blender: if an object named `STORE_BODY` exists and the scene has more than 20 objects, the store is considered present. The next iteration number is inferred from the highest existing `IMP_<n>_` prefix, passed back through a temporary hidden marker object, and the improvement loop continues from there.
+These helpers allow generated objects and geometry operations to become visible during construction.
 
-## Safety notes
+### 3. Validation and Repair
 
-- MAGI **executes LLM-generated Python inside Blender** with full access to your system. The validation blocklist reduces accidents; it does not make untrusted code safe. Only run it with prompts and a Gemini session you control, and review saved scripts in `scripts/` if anything looks off.
-- The bridge listens on `127.0.0.1` only, but it is unauthenticated: any local process can connect and execute code in Blender. Do not port-forward or otherwise expose port `47821`.
-- Keep `gemini_profile/` out of version control, as noted above.
+Before execution, generated scripts undergo static validation.
 
-## Limitations
+The validation process includes:
 
-- **Windows-only as shipped** — Blender path, project path, and the optional Korean font path are hardcoded.
-- **Web UI automation is inherently brittle** — code extraction depends on Gemini's page structure (`<pre>` blocks, composer selectors). A Gemini UI change can break extraction until the selectors are updated.
-- **Manual steps remain** — login (first run) and selecting "General" are done by hand, by design.
-- **One fixed scene brief** — the store, its improvement tasks, and the resume check (`STORE_BODY`) are baked into the prompts.
-- **No built-in saving** — the scene lives in the open Blender instance until you save it yourself.
+- Checking for the required `import bpy` statement.
+- Parsing the generated code using Python AST.
+- Rejecting predefined prohibited patterns.
+- Preventing scene-clearing operations in incremental iterations.
+- Detecting Blender runtime exceptions.
 
-## Troubleshooting
+When an error occurs, the engine packages the error message and failed code into a repair request.
 
-| Symptom | Likely cause / fix |
-| --- | --- |
-| `Blender not found` | `BLENDER_EXE` does not match your install; fix the path at the top of the file |
-| `Blender bridge did not start` | Port `47821` is already in use (another MAGI or Blender bridge instance), or Blender failed to launch |
-| A second Blender window opens | The already-open Blender was not running the bridge, so MAGI launched its own instance |
-| `Gemini composer not found` | Not logged in yet, or the page has not finished loading; log in in the Chromium window within the wait window |
-| `Gemini did not return Blender Python code` | Gemini did not finish, returned no code block, or "General" was not selected; check the browser window |
-| Existing scene is not detected | Resume requires `STORE_BODY` plus more than 20 objects in the bridge-connected Blender instance |
+**Note:** Static validation is not a security sandbox.
 
-## Future work
+### 4. Scene Resume Detection
 
-- Move paths and timeouts to a config file or environment variables, and support macOS/Linux
-- Optional official Gemini API backend alongside the web UI driver
-- Accept a user-supplied scene brief from the command line instead of a fixed master prompt
-- Cap repair attempts per iteration and add tests for validation and code extraction
-- Optional `.blend` checkpoint saving after each successful iteration
+The engine checks whether an existing store scene is present.
 
+The current detection logic uses:
 
+- The existence of an object named `STORE_BODY`.
+- A minimum scene object count.
+- Existing `IMP_<n>_` object names to infer the next iteration number.
+
+If the scene is recognized, the generation process can continue from its existing state.
+
+---
+
+## Safety and Security
+
+This project executes AI-generated Python code inside Blender.
+
+Although static validation helps prevent certain unwanted operations, it does not guarantee that generated code is safe.
+
+Important considerations:
+
+- Review generated scripts before executing untrusted code.
+- The socket bridge listens on `127.0.0.1` and does not implement authentication.
+- Do not expose or port-forward the bridge port.
+- Keep browser session information outside version control.
+- Run the engine only with Gemini sessions and prompts you control.
+
+---
+
+## Current Limitations
+
+- **Windows-specific configuration:** Paths and optional font locations are configured for Windows.
+- **Web interface dependency:** Changes to Gemini's web interface may break browser automation or code extraction.
+- **Manual interaction:** Initial login and model selection require user interaction.
+- **Fixed scene prompt:** The current implementation is built around a predefined Korean convenience-store environment.
+- **Manual saving:** Blender scenes must be saved manually.
+- **No execution sandbox:** Static validation does not isolate generated code from the host system.
+
+---
+
+## Future Development
+
+Potential improvements include:
+
+- User-defined scene descriptions.
+- Configurable paths and runtime settings.
+- Cross-platform support.
+- Optional official Gemini API integration.
+- More robust code validation and automated testing.
+- Automatic `.blend` checkpoint saving.
+- Configurable generation and repair limits.
+- Support for multiple scene templates.
+
+---
+
+## License
+
+MIT License
+
+---
+
+<p align="center">
+  <b>Unlimited Blender Engine</b>
+  <br>
+  <i>Turning natural-language ideas into evolving 3D environments.</i>
+</p>
